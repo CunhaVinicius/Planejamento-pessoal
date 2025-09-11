@@ -6,12 +6,17 @@ from datetime import date
 from PIL import Image, ImageTk
 from tkinter.ttk import Progressbar
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from groq import Groq
+from config import GROQ_API_KEY
 import matplotlib.pyplot as plt
 import random
+import requests
+import json
 from matplotlib.figure import Figure
 from datetime import datetime
 # importando funções da view
 from crud import bar_valores, inserir_categoria, ver_categoria, inserir_receita, inserir_gastos, tabela, delete_gastos, delete_receitas
+
 
 # cores
 co0 = "#2e2d2b"  # Preta
@@ -28,6 +33,7 @@ co9 = "#e9edf5"   # gelo
 colors = ['#5588bb', '#66bbbb', '#99bb55',
           '#ee9944', '#444466', '#bb5555', '#feffff']
 
+client = Groq(api_key=GROQ_API_KEY)
 # criação da janela
 
 janela = Tk()
@@ -246,8 +252,6 @@ def grafico_bar():
 
     canva = FigureCanvasTkAgg(figura, frameMeio)
     canva.get_tk_widget().place(x=10, y=70)
-
-# Função de resumo total
 
 
 def resumo_total():
@@ -475,17 +479,28 @@ grafico_pie()
 mostrar_renda()
 area_mensagens = None
 entrada_mensagem=None
+ultima_resposta = None
+ultima_pergunta = None
 
-respostas_assistente = [
-    "Mensagem recebida! Vou processar isso...",
-    "Interessante! Anotado no sistema.",
-    "Obrigado pela informação! 🤖",
-    "Entendido! Em breve serei mais útil.",
-    "Estou aprendendo com nossas conversas!",
-    "Ponto registrado no seu histórico.",
-    "Vou lembrar disso para nossas próximas conversas.",
-    "Mensagem armazenada com sucesso! 📁"
-]
+prompt_sistema = """
+Você é um assistente financeiro brasileiro chamado "FinBot". Seja:
+- Natural e conversacional
+- Use português do Brasil cotidiano
+- Seja direto mas amigável
+- Use emojis moderadamente (máx 1 por resposta)
+- Mantenha respostas curtas (1-2 parágrafos)
+- Foque em soluções práticas para o dia a dia
+
+Exemplo de estilo:
+"Olá! 😊 Entendi sua situação. Vamos simplificar: [conselho prático]. 
+Que tal tentarmos [sugestão específica] esta semana?"
+
+Evite:
+- Linguagem técnica demais
+- Respostas muito longas
+- Múltiplos emojis
+- Formalidade excessiva
+"""
 
 # Variáveis globais para o chat
 area_mensagens = None
@@ -498,7 +513,7 @@ def adicionar_mensagem(remetente, mensagem):
     if remetente == "Você":
         area_mensagens.insert(END, f"👤 Você: ", "usuario")
     else:
-        area_mensagens.insert(END, f"🤖 Assistente: ")
+        area_mensagens.insert(END, f"🤖 Assistente:","assistente ")
     
     area_mensagens.insert(END, f"{mensagem}\n\n")
     area_mensagens.config(state=DISABLED)
@@ -506,20 +521,40 @@ def adicionar_mensagem(remetente, mensagem):
     
     area_mensagens.tag_config("usuario", foreground=co5)  # Laranja
     area_mensagens.tag_config("assistente", foreground=co7)  # Azul
+    
+    
 def enviar_mensagem_chat():
     """Processa o envio de mensagens"""
     try:
         global entrada_mensagem
         mensagem = entrada_mensagem.get().strip()
-        if mensagem:
-            adicionar_mensagem("Você", mensagem)
-            entrada_mensagem.delete(0, END)
-            
-            # Escolhe uma resposta aleatória da lista
-            resposta = random.choice(respostas_assistente)
-            adicionar_mensagem("Assistente", resposta)
+        
+        if not mensagem: 
+            return
+
+        adicionar_mensagem("Você", mensagem)
+        entrada_mensagem.delete(0, END)
+        
+        # Mostrar "digitando..."
+        adicionar_mensagem("Assistente", "Digitando...")
+        janela.update()
+        
+        # Resposta da IA
+        resposta = perguntar_ia(mensagem)
+    
+        area_mensagens.config(state=NORMAL)
+        area_mensagens.delete("end-2l", "end-1l")
+        area_mensagens.insert(END, f"Assistente: {resposta}\n\n")
+        area_mensagens.config(state=DISABLED)
+        area_mensagens.see(END)
+        
     except Exception as e:
         print(f"Erro ao enviar mensagem: {e}")
+        area_mensagens.config(state=NORMAL)
+        area_mensagens.delete("end-2l", "end-1l")
+        adicionar_mensagem("Sistema", "Erro ao processar mensagem")
+        
+        
 def abrir_chat():
     try:
         global area_mensagens, entrada_mensagem
@@ -556,14 +591,12 @@ def abrir_chat():
         adicionar_mensagem("Sistema", "Chat iniciado. Digite sua mensagem!")
         
         # Solução simples de foco - usuário clica manualmente
-        
-    
-        adicionar_mensagem("Assistente", random.choice(respostas_assistente))
-        
+                
         return janela_chat
     except Exception as e:
         
         messagebox.showerror("Erro", "Não foi possível abrir o chat")
+               
 def responder_mensagem(mensagem):
     if "saldo" in mensagem.lower():
         saldo = bar_valores()[2]  # Pega o saldo da função existente
@@ -572,7 +605,93 @@ def responder_mensagem(mensagem):
         gastos = bar_valores()[1]  # Pega os gastos
         return f"Você gastou R$ {gastos:,.2f} este mês"
     else:
-        return random.choice(respostas_assistente)
+        return random.choice(prompt_sistema)
+    
+def perguntar_ia(mensagem_usuario):
+    """Versão otimizada para melhor performance"""
+    try:
+        # Obtém dados de forma rápida
+        dados = obter_dados_financeiros()
+        dados_formatados = formatar_dados_para_ia(dados)
+        
+        # Prompt mais direto
+        prompt = f"""
+        {prompt_sistema}
+        
+        {dados_formatados}
+        
+        Pergunta: {mensagem_usuario}
+        
+        Responda de forma direta e prática baseada nos dados acima.
+        """
+        
+        response = client.chat.completions.create(
+            model="llama-3.1-8b-instant",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.7,
+            max_tokens=200,
+            timeout=10  # Timeout de 10 segundos
+        )
+        
+        return response.choices[0].message.content
+        
+    except Exception as e:
+        print(f"Erro na API: {e}")
+        # Fallback para respostas locais com dados
+        return gerar_resposta_local(mensagem_usuario)
+
+def gerar_resposta_local(mensagem):
+    """Respostas locais com dados reais"""
+    dados = obter_dados_financeiros()
+    if not dados:
+        return "🤖 No momento não consigo acessar seus dados financeiros."
+    
+    mensagem = mensagem.lower()
+    
+    # Respostas baseadas nos dados reais
+    if "saldo" in mensagem:
+        return f"💳 Seu saldo atual é R$ {dados['saldo_atual']:,.2f}"
+    
+    elif "receita" in mensagem or "renda" in mensagem:
+        return f"💰 Sua receita total é R$ {dados['receita_total']:,.2f}"
+    
+    elif "despesa" in mensagem or "gasto" in mensagem:
+        return f"📉 Suas despesas totalizam R$ {dados['despesa_total']:,.2f}"
+    
+    elif "transação" in mensagem or "movimentação" in mensagem:
+        transacoes_str = "\n".join([f"• {t[1]}: R$ {t[3]} ({t[2]})" for t in dados['ultimas_transacoes']])
+        return f"📋 Suas últimas transações:\n{transacoes_str}"
+    
+    return "🤖 Como assistente financeiro, posso ajudar a analisar seus dados de receitas, despesas e saldo. O que gostaria de saber?"
+       
+# Funções para coletar dados do progrma
+    
+def obter_dados_financeiros():
+    """Coleta apenas dados essenciais de forma mais eficiente"""
+    try:
+        valores = bar_valores()
+        
+        return {
+            "receita": valores[0],
+            "despesa": valores[1], 
+            "saldo": valores[2]
+        }
+        
+    except Exception as e:
+        print(f"Erro ao obter dados: {e}")
+        return None
+
+def formatar_dados_para_ia(dados):
+    """Formatação mais simples e direta"""
+    if not dados:
+        return ""
+    
+    return f"""
+    Dados Atuais:
+    • Receitas: R$ {dados['receita']:,.2f}
+    • Despesas: R$ {dados['despesa']:,.2f}
+    • Saldo: R$ {dados['saldo']:,.2f}
+    """
 
 # Botão na interface principal
 botao_assistente = Button(frame_configuracao, text="💬 Assistente", command=abrir_chat,
