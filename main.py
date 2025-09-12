@@ -590,7 +590,7 @@ def abrir_chat():
         # Mensagem inicial
         adicionar_mensagem("Sistema", "Chat iniciado. Digite sua mensagem!")
         
-        # Solução simples de foco - usuário clica manualmente
+        
                 
         return janela_chat
     except Exception as e:
@@ -608,7 +608,7 @@ def responder_mensagem(mensagem):
         return random.choice(prompt_sistema)
     
 def perguntar_ia(mensagem_usuario):
-    """Versão otimizada para melhor performance"""
+    
     try:
         # Obtém dados de forma rápida
         dados = obter_dados_financeiros()
@@ -630,18 +630,17 @@ def perguntar_ia(mensagem_usuario):
             messages=[{"role": "user", "content": prompt}],
             temperature=0.7,
             max_tokens=200,
-            timeout=10  # Timeout de 10 segundos
+            timeout=10 
         )
         
         return response.choices[0].message.content
         
     except Exception as e:
         print(f"Erro na API: {e}")
-        # Fallback para respostas locais com dados
         return gerar_resposta_local(mensagem_usuario)
 
 def gerar_resposta_local(mensagem):
-    """Respostas locais com dados reais"""
+    #Respostas locais com dados reais
     dados = obter_dados_financeiros()
     if not dados:
         return "🤖 No momento não consigo acessar seus dados financeiros."
@@ -667,7 +666,7 @@ def gerar_resposta_local(mensagem):
 # Funções para coletar dados do progrma
     
 def obter_dados_financeiros():
-    """Coleta apenas dados essenciais de forma mais eficiente"""
+    
     try:
         valores = bar_valores()
         
